@@ -3,6 +3,7 @@ import struct
 import threading
 
 import rclpy
+from geometry_msgs.msg import Twist
 from rclpy.node import Node
 from std_msgs.msg import Float32MultiArray
 
@@ -20,12 +21,14 @@ class UnityWsBridge(Node):
         self.declare_parameter('scan_topic', 'unity/scan')
         self.declare_parameter('scan_frame_id', 'laser')
         self.declare_parameter('rear_wheel_topic', '/car_C_rear_wheel')
+        self.declare_parameter('cmd_vel_topic', '/cmd_vel')
 
         host = self.get_parameter('host').value
         port = self.get_parameter('port').value
         scan_topic = self.get_parameter('scan_topic').value
         self.scan_frame_id = self.get_parameter('scan_frame_id').value
         rear_wheel_topic = self.get_parameter('rear_wheel_topic').value
+        cmd_vel_topic = self.get_parameter('cmd_vel_topic').value
 
         # ROS publishers / bridges / subscriptions
         self.lidar_bridge = LidarScanRepublisher(
@@ -37,6 +40,12 @@ class UnityWsBridge(Node):
             Float32MultiArray,
             rear_wheel_topic,
             self._on_rear_wheel_msg,
+            10,
+        )
+        self.cmd_vel_sub = self.create_subscription(
+            Twist,
+            cmd_vel_topic,
+            self._on_cmd_vel_msg,
             10,
         )
         self._ws_clients = set()
@@ -82,6 +91,21 @@ class UnityWsBridge(Node):
             return
 
         payload = struct.pack(f'<{len(msg.data)}f', *msg.data)
+        asyncio.run_coroutine_threadsafe(self._broadcast_binary(payload), self.loop)
+
+    def _on_cmd_vel_msg(self, msg: Twist):
+        if not self.loop.is_running():
+            return
+
+        payload = struct.pack(
+            '<6f',
+            float(msg.linear.x),
+            float(msg.linear.y),
+            float(msg.linear.z),
+            float(msg.angular.x),
+            float(msg.angular.y),
+            float(msg.angular.z),
+        )
         asyncio.run_coroutine_threadsafe(self._broadcast_binary(payload), self.loop)
 
     async def _broadcast_binary(self, payload: bytes):
